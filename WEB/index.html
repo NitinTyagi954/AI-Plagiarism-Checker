@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' http://localhost:3000 ws://localhost:3000; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com; style-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://fonts.googleapis.com; font-src https://fonts.googleapis.com https://fonts.gstatic.com;">
+  <title>AI Plagiarism Checker — Question / Student Answer Flow</title>
+
+  <!-- Tailwind CSS with JIT mode disabled warning suppression -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      corePlugins: {
+        preflight: true
+      }
+    }
+  </script>
+
+  <!-- Google Font -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <style>
+    body { font-family: 'Inter', sans-serif; }
+    .loader { border: 4px solid #e5e7eb; border-top: 4px solid #2563eb; border-radius: 50%; width: 28px; height: 28px; animation: spin 0.8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .fade-in { animation: fadeIn 0.28s ease-in forwards; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+    mark.match { background: #fde68a; color: inherit; padding: 0.125rem 0.25rem; border-radius: 2px; font-weight: 500; }
+    textarea[readonly] { background-color: #f8fafc; cursor: not-allowed; }
+    .small-muted { font-size: 0.85rem; color: #6b7280; }
+    .results-card { transition: transform .12s ease; }
+    .results-card:hover { transform: translateY(-3px); }
+    .hidden { display: none !important; }
+
+    /* New styles for three-color highlighting system */
+    .highlight-lcs { background: #FFA500; color: #000; }
+    .highlight-cont { background: #00BCD4; color: white; }
+    .highlight-both { background: #E91E63; color: white; }
+
+    .matched-content {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+      margin-top: 20px;
+    }
+    .matched-box {
+      background: #f0f0f0;
+      padding: 15px;
+      border-radius: 8px;
+    }
+    .matched-box h4 { margin-bottom: 10px; color: #333; }
+    .matched-words { word-wrap: break-word; font-family: monospace; }
+
+    /* Legend styles */
+    .legend {
+      display: flex;
+      gap: 10px;
+      margin-top: 10px;
+      font-size: 0.875rem;
+      color: #374151;
+    }
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .legend-box {
+      width: 12px;
+      height: 12px;
+      border-radius: 2px;
+    }
+
+    /* Highlight section styles */
+    .highlight-section {
+      margin-top: 20px;
+      padding: 15px;
+      background: #f9fafb;
+      border-radius: 8px;
+      border-left: 4px solid #2563eb;
+    }
+  </style>
+</head>
+
+<body class="bg-gray-50 text-gray-800 min-h-screen flex items-center justify-center p-6">
+
+  <div class="w-full max-w-6xl bg-white shadow-xl rounded-2xl p-8 md:p-10 fade-in">
+    <header class="text-center mb-8">
+      <h1 class="text-3xl md:text-4xl font-bold text-blue-700 mb-1">AI Plagiarism Checker</h1>
+      <p class="text-gray-600">Compare answers and detect plagiarism using word-level LCS algorithm.</p>
+    </header>
+
+    <main class="space-y-6">
+      <!-- Mode Toggle -->
+      <div class="bg-blue-50 border border-blue-200 p-4 rounded-lg">
+        <label class="flex items-center gap-3 cursor-pointer">
+          <input type="checkbox" id="useAIMode" checked class="w-4 h-4">
+          <span class="text-sm font-semibold text-gray-700">Use AI Generation Mode (Generate AI answer from question)</span>
+        </label>
+        <p class="text-xs text-gray-600 mt-2">Toggle off to manually paste answers in both fields.</p>
+      </div>
+
+      <!-- Question + Generate AI Answer (shown only in AI mode) -->
+      <div id="aiModeSection">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+          <div class="md:col-span-2">
+            <label for="question" class="block text-lg font-semibold mb-2 text-gray-700">Question / Prompt</label>
+            <textarea id="question" rows="3"
+              class="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 transition"
+              placeholder="Type the question or prompt here..."></textarea>
+            <p class="small-muted mt-2">Click "Generate AI Answer" to get an AI-generated response.</p>
+          </div>
+
+          <div class="flex gap-3 justify-end">
+            <button id="generateAI"
+              class="bg-green-600 text-white font-semibold py-2 px-4 rounded-lg hover:bg-green-700 focus:outline-none focus:ring-4 focus:ring-green-200 transition">
+              Generate AI Answer
+            </button>
+            <button id="clearAll"
+              class="bg-gray-100 text-gray-700 font-medium py-2 px-3 rounded-lg hover:bg-gray-200 transition">
+              Clear
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Two answer boxes -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div>
+          <label class="block text-lg font-semibold mb-2 text-gray-700" id="aiAnswerLabel">AI Answer (Auto-filled)</label>
+          <textarea id="aiAnswer" rows="10" readonly
+            class="w-full p-4 border border-gray-300 rounded-lg transition" placeholder="AI answer will appear here..."></textarea>
+          <p class="small-muted mt-2" id="aiAnswerDesc">AI-generated response from Google Gemini API.</p>
+        </div>
+
+        <div>
+          <label class="block text-lg font-semibold mb-2 text-gray-700">Student's Answer</label>
+          <textarea id="studentAnswer" rows="10"
+            class="w-full p-4 border border-gray-300 rounded-lg transition" placeholder="Paste the student's answer here..."></textarea>
+          <p class="small-muted mt-2">Student's response to compare against the AI answer.</p>
+        </div>
+      </div>
+
+      <!-- Buttons -->
+      <div class="flex items-center gap-4">
+        <button id="compareBtn"
+          class="bg-blue-600 text-white font-semibold py-3 px-6 rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-4 focus:ring-blue-200 transition">
+          Compare Answers
+        </button>
+
+        <div id="inlineLoader" class="flex items-center gap-3 hidden text-gray-600">
+          <div class="loader"></div><span>Analyzing...</span>
+        </div>
+
+        <div id="summary" class="ml-auto text-right"></div>
+      </div>
+
+      <!-- Results -->
+      <section id="results" class="mt-4 hidden">
+        <div id="resultsContent" class="bg-gray-100 p-6 rounded-xl results-card">
+          <h2 class="text-2xl font-bold mb-4 text-gray-800">Analysis Report</h2>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div class="col-span-1 text-center">
+              <p class="text-lg font-semibold text-gray-700">Similarity</p>
+              <p id="similarityScore" class="text-4xl font-bold text-blue-600 mt-2"></p>
+              <p id="verdict" class="mt-2 text-lg font-medium"></p>
+            </div>
+
+            <div class="md:col-span-2">
+              <p class="text-sm font-semibold text-gray-700 mb-2">Matching (highlighted) — AI Answer</p>
+              <div id="aiHighlighted" class="w-full min-h-[120px] p-3 bg-white border border-gray-300 rounded-md text-gray-700 whitespace-pre-wrap overflow-auto text-sm"></div>
+
+              <p class="text-sm font-semibold text-gray-700 mb-2 mt-4">Matching (highlighted) — Student Answer</p>
+              <div id="studentHighlighted" class="w-full min-h-[120px] p-3 bg-white border border-gray-300 rounded-md text-gray-700 whitespace-pre-wrap overflow-auto text-sm"></div>
+            </div>
+          </div>
+
+          <div class="matched-content">
+            <div class="matched-box">
+                <h4>LCS Words</h4>
+                <div class="matched-words" id="lcsWords">[none]</div>
+            </div>
+            <div class="matched-box">
+                <h4>Contiguous Sequence</h4>
+                <div class="matched-words" id="contWords">[none]</div>
+            </div>
+          </div>
+
+          <!-- Three Detailed Algorithm Reports -->
+          <div style="margin-top: 40px; padding-top: 20px; border-top: 3px solid #667eea;">
+            <h2 style="text-align: center; margin: 30px 0;">📊 Detailed Algorithm Analysis</h2>
+
+            <!-- LCS Report -->
+            <div style="background: #FFF8DC; border-left: 5px solid #FFA500; padding: 20px; margin: 30px 0; border-radius: 8px;">
+                <h3 style="color: #FFA500; margin-bottom: 15px;">🟧 LCS Algorithm Analysis (Orange)</h3>
+                <p><strong>Algorithm:</strong> Longest Common Subsequence (Dynamic Programming)</p>
+                <p><strong>Purpose:</strong> Finds longest matching word sequence (not necessarily contiguous)</p>
+                <p><strong>Complexity:</strong> O(m × n) where m,n are word counts</p>
+                <p><strong>Use Case:</strong> Detects paraphrased or rearranged content</p>
+                <hr style="border: none; border-top: 2px solid #FFA500; margin: 15px 0;">
+                <p><strong>Score:</strong> <span id="report-lcs-score" style="color: #FFA500; font-weight: bold;">0.00%</span></p>
+                <p><strong>Matched Words:</strong> <span id="report-lcs-words" style="background: #FFA500; color: #000; padding: 5px; border-radius: 3px;">[none]</span></p>
+                <p><strong>Risk Level:</strong> <span id="report-lcs-risk" style="font-weight: bold;">Low</span></p>
+            </div>
+
+            <!-- Contiguous Report -->
+            <div style="background: #E0F7FA; border-left: 5px solid #00BCD4; padding: 20px; margin: 30px 0; border-radius: 8px;">
+                <h3 style="color: #00BCD4; margin-bottom: 15px;">🔵 Contiguous Algorithm Analysis (Cyan)</h3>
+                <p><strong>Algorithm:</strong> Longest Contiguous Substring (Sequence Matching)</p>
+                <p><strong>Purpose:</strong> Finds longest consecutive matching word sequence</p>
+                <p><strong>Complexity:</strong> O(m × n) with space optimization</p>
+                <p><strong>Use Case:</strong> Detects direct text copy-paste without modification</p>
+                <hr style="border: none; border-top: 2px solid #00BCD4; margin: 15px 0;">
+                <p><strong>Score:</strong> <span id="report-cont-score" style="color: #00BCD4; font-weight: bold;">0.00%</span></p>
+                <p><strong>Matched Sequence:</strong> <span id="report-cont-words" style="background: #00BCD4; color: #fff; padding: 5px; border-radius: 3px;">[none]</span></p>
+                <p><strong>Risk Level:</strong> <span id="report-cont-risk" style="font-weight: bold;">Low</span></p>
+            </div>
+
+            <!-- Jaccard Report -->
+            <div style="background: #E8F5E9; border-left: 5px solid #4CAF50; padding: 20px; margin: 30px 0; border-radius: 8px;">
+                <h3 style="color: #4CAF50; margin-bottom: 15px;">🟢 Jaccard Algorithm Analysis (Green)</h3>
+                <p><strong>Algorithm:</strong> Jaccard Similarity (Set-based Vocabulary)</p>
+                <p><strong>Purpose:</strong> Measures vocabulary overlap (intersection/union of unique words)</p>
+                <p><strong>Complexity:</strong> O(m + n) for set operations</p>
+                <p><strong>Use Case:</strong> Detects vocabulary reuse regardless of order/context</p>
+                <hr style="border: none; border-top: 2px solid #4CAF50; margin: 15px 0;">
+                <p><strong>Score:</strong> <span id="report-jacc-score" style="color: #4CAF50; font-weight: bold;">0.00%</span></p>
+                <p><strong>Text 1 Unique Words:</strong> <span id="report-jacc-set1" style="font-weight: bold;">0</span></p>
+                <p><strong>Text 2 Unique Words:</strong> <span id="report-jacc-set2" style="font-weight: bold;">0</span></p>
+                <p><strong>Common Words:</strong> <span id="report-jacc-common" style="font-weight: bold;">0</span></p>
+                <p><strong>Risk Level:</strong> <span id="report-jacc-risk" style="font-weight: bold;">Low</span></p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast"
+    class="hidden fixed top-6 left-1/2 transform -translate-x-1/2 bg-red-100 border border-red-400 text-red-700 px-6 py-3 rounded-lg shadow-md z-50">
+  </div>
+
+  <script>
+    // Elements
+    const questionEl = document.getElementById('question');
+    const aiAnswerEl = document.getElementById('aiAnswer');
+    const studentAnswerEl = document.getElementById('studentAnswer');
+    const generateAI = document.getElementById('generateAI');
+    const clearAll = document.getElementById('clearAll');
+    const compareBtn = document.getElementById('compareBtn');
+    const inlineLoader = document.getElementById('inlineLoader');
+    const results = document.getElementById('results');
+    const resultsContent = document.getElementById('resultsContent');
+    const similarityScoreEl = document.getElementById('similarityScore');
+    const verdictEl = document.getElementById('verdict');
+    const aiHighlighted = document.getElementById('aiHighlighted');
+    const studentHighlighted = document.getElementById('studentHighlighted');
+    const toast = document.getElementById('toast');
+    const summary = document.getElementById('summary');
+    const useAIMode = document.getElementById('useAIMode');
+    const aiModeSection = document.getElementById('aiModeSection');
+    const aiAnswerLabel = document.getElementById('aiAnswerLabel');
+    const aiAnswerDesc = document.getElementById('aiAnswerDesc');
+
+    // Toggle AI Mode
+    useAIMode.addEventListener('change', () => {
+      if (useAIMode.checked) {
+        aiModeSection.classList.remove('hidden');
+        aiAnswerEl.setAttribute('readonly', '');
+        aiAnswerLabel.textContent = 'AI Answer (Auto-filled)';
+        aiAnswerDesc.textContent = 'AI-generated response from Google Gemini API.';
+      } else {
+        aiModeSection.classList.add('hidden');
+        aiAnswerEl.removeAttribute('readonly');
+        aiAnswerLabel.textContent = 'First Answer';
+        aiAnswerDesc.textContent = 'Paste the first answer here.';
+      }
+    });
+
+    // --- Utility / LCS code (WORD-LEVEL) ---
+    function preprocessForLCS(s) {
+      return s.toLowerCase();
+    }
+
+    function tokenizeWords(s) {
+      // Split by whitespace and punctuation, keeping only alphanumeric words
+      return s.match(/\b\w+\b/g) || [];
+    }
+
+    function findWordLCS(words1, words2) {
+      const m = words1.length, n = words2.length;
+      const dp = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0));
+      
+      for (let i = 1; i <= m; i++) {
+        for (let j = 1; j <= n; j++) {
+          if (words1[i - 1] === words2[j - 1]) {
+            dp[i][j] = dp[i - 1][j - 1] + 1;
+          } else {
+            dp[i][j] = Math.max(dp[i - 1][j], dp[i][j - 1]);
+          }
+        }
+      }
+
+      // Backtrack to get LCS words
+      let i = m, j = n;
+      const lcsWords = [];
+      while (i > 0 && j > 0) {
+        if (words1[i - 1] === words2[j - 1]) {
+          lcsWords.unshift(words1[i - 1]);
+          i--; j--;
+        } else if (dp[i - 1][j] > dp[i][j - 1]) {
+          i--;
+        } else {
+          j--;
+        }
+      }
+      return lcsWords;
+    }
+
+    function highlightMatchingWords(original, lcsWords) {
+      if (!lcsWords || lcsWords.length === 0) return escapeHtml(original);
+      
+      const words = original.match(/(\b\w+\b|\W+)/g) || [];
+      let out = '';
+      let lcsIdx = 0;
+
+      for (const token of words) {
+        if (/\W/.test(token)) {
+          // Non-word token (spaces, punctuation)
+          out += escapeHtml(token);
+        } else {
+          const lowerToken = token.toLowerCase();
+          // Check if this word is in LCS and hasn't been used yet
+          if (lcsIdx < lcsWords.length && lowerToken === lcsWords[lcsIdx].toLowerCase()) {
+            out += '<mark class="match">' + escapeHtml(token) + '</mark>';
+            lcsIdx++;
+          } else {
+            out += escapeHtml(token);
+          }
+        }
+      }
+      return out;
+    }
+
+    function escapeHtml(str) {
+      return str.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+    }
+
+    function getVerdict(score) {
+      if (score > 75) return { text: "High similarity detected.", color: "text-red-600" };
+      if (score > 40) return { text: "Moderate similarity detected.", color: "text-yellow-600" };
+      if (score > 10) return { text: "Low similarity detected.", color: "text-green-600" };
+      return { text: "Very low similarity / Plagiarism-free.", color: "text-blue-600" };
+    }
+
+    // --- Generate AI from Server ---
+    async function generateAIFromServer(question) {
+      try {
+        const resp = await fetch("/api/generate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt: question })
+        });
+        if (!resp.ok) {
+          const err = await resp.json().catch(()=>null);
+          throw new Error(err?.error || `Server error ${resp.status}`);
+        }
+        const data = await resp.json();
+        const answer = data.answer ?? "";
+        if (!answer || answer.trim() === "") {
+          throw new Error("API returned empty response. Retrying...");
+        }
+        return answer;
+      } catch (err) {
+        console.error("Generate error:", err);
+        throw err;
+      }
+    }
+
+    // --- Event handlers ---
+    generateAI.addEventListener('click', async () => {
+      const q = questionEl.value.trim();
+      if (!q) { showToast("Please write a question/prompt first."); return; }
+      generateAI.disabled = true;
+      inlineLoader.classList.remove('hidden');
+
+      try {
+        const aiText = await generateAIFromServer(q);
+        aiAnswerEl.value = aiText;
+        showToast("✅ AI answer generated successfully!");
+      } catch (err) {
+        console.error(err);
+        const errorMsg = err.message || 'Unknown error occurred';
+        showToast("❌ " + errorMsg);
+      } finally {
+        generateAI.disabled = false;
+        inlineLoader.classList.add('hidden');
+      }
+    });
+
+    clearAll.addEventListener('click', () => {
+      questionEl.value = '';
+      aiAnswerEl.value = '';
+      studentAnswerEl.value = '';
+      results.classList.add('hidden');
+      summary.textContent = '';
+    });
+
+    compareBtn.addEventListener('click', () => {
+      const ai = aiAnswerEl.value || '';
+      const student = studentAnswerEl.value || '';
+      if (!ai.trim() || !student.trim()) {
+        showToast("Both answers are required to compare.");
+        return;
+      }
+
+      inlineLoader.classList.remove('hidden');
+      results.classList.add('hidden');
+
+      setTimeout(() => {
+        // Import algorithms from script.js if available, otherwise define inline
+        const aiNorm = ai.toLowerCase().replace(/[^a-z0-9\s]/g, ' ');
+        const studentNorm = student.toLowerCase().replace(/[^a-z0-9\s]/g, ' ');
+
+        const aiWords = tokenizeWords(aiNorm);
+        const studentWords = tokenizeWords(studentNorm);
+
+        // Three algorithms
+        const lcs = findWordLCS(aiWords, studentWords);
+        const contiguous = longestContiguous(aiWords, studentWords);
+        const jaccard = jaccardSimilarity(aiWords, studentWords);
+
+        // Calculate three scores
+        const lcsScore = (aiWords.length + studentWords.length > 0)
+          ? (2.0 * lcs.length) / (aiWords.length + studentWords.length) * 100
+          : 0;
+
+        const contScore = (aiWords.length > 0)
+          ? (contiguous.length / aiWords.length) * 100
+          : 0;
+
+        const jaccScore = jaccard * 100;
+        const similarity = (lcsScore + contScore + jaccScore) / 3;
+        
+        const verdict = getVerdict(similarity);
+
+        // Highlight with three colors
+        const aiHighlightedHtml = highlightThreeColors(ai, aiWords, lcs, contiguous);
+        const studentHighlightedHtml = highlightThreeColors(student, studentWords, lcs, contiguous);
+
+        similarityScoreEl.textContent = `${similarity.toFixed(2)}%`;
+        verdictEl.textContent = verdict.text;
+        verdictEl.className = `mt-2 text-lg font-medium ${verdict.color}`;
+
+        aiHighlighted.innerHTML = aiHighlightedHtml || '<i class="small-muted">[No matches]</i>';
+        studentHighlighted.innerHTML = studentHighlightedHtml || '<i class="small-muted">[No matches]</i>';
+
+        // Update matched words boxes
+        document.getElementById('lcsWords').textContent = lcs.length > 0 ? lcs.join(' ') : '[none]';
+        document.getElementById('contWords').textContent = contiguous.length > 0 ? contiguous.join(' ') : '[none]';
+
+        // Update detailed reports
+        document.getElementById('report-lcs-score').textContent = lcsScore.toFixed(2) + '%';
+        document.getElementById('report-lcs-words').textContent = lcs.length > 0 ? lcs.join(' → ') : '[none]';
+        document.getElementById('report-lcs-risk').textContent = getRiskLevel(lcsScore);
+        document.getElementById('report-lcs-risk').style.color = getRiskColor(lcsScore);
+
+        document.getElementById('report-cont-score').textContent = contScore.toFixed(2) + '%';
+        document.getElementById('report-cont-words').textContent = contiguous.length > 0 ? contiguous.join(' ') : '[none]';
+        document.getElementById('report-cont-risk').textContent = getRiskLevel(contScore);
+        document.getElementById('report-cont-risk').style.color = getRiskColor(contScore);
+
+        const set1 = new Set(aiWords);
+        const set2 = new Set(studentWords);
+        let intersection = 0;
+        for (const word of set1) {
+          if (set2.has(word)) intersection++;
+        }
+
+        document.getElementById('report-jacc-score').textContent = jaccScore.toFixed(2) + '%';
+        document.getElementById('report-jacc-set1').textContent = set1.size;
+        document.getElementById('report-jacc-set2').textContent = set2.size;
+        document.getElementById('report-jacc-common').textContent = intersection;
+        document.getElementById('report-jacc-risk').textContent = getRiskLevel(jaccScore);
+        document.getElementById('report-jacc-risk').style.color = getRiskColor(jaccScore);
+
+        results.classList.remove('hidden');
+        inlineLoader.classList.add('hidden');
+
+        summary.innerHTML = `<div class="small-muted">Score: <strong>${similarity.toFixed(1)}%</strong> — ${verdict.text}</div>`;
+      }, 400);
+    });
+
+    // Three-color highlighting function
+    function highlightThreeColors(original, words, lcs, contiguous) {
+      const lcsSet = new Set(lcs);
+      const contSet = new Set(contiguous);
+      
+      const tokens = original.match(/(\b\w+\b|\W+)/g) || [];
+      let out = '';
+      let wordIdx = 0;
+
+      for (const token of tokens) {
+        if (/\W/.test(token)) {
+          out += escapeHtml(token);
+        } else {
+          const lowerToken = token.toLowerCase();
+          const inLCS = lcsSet.has(lowerToken);
+          const inCont = contSet.has(lowerToken);
+
+          if (inLCS && inCont) {
+            out += '<mark style="background: #E91E63; color: white; padding: 2px 4px; border-radius: 3px;">' + escapeHtml(token) + '</mark>';
+          } else if (inCont) {
+            out += '<mark style="background: #00BCD4; color: white; padding: 2px 4px; border-radius: 3px;">' + escapeHtml(token) + '</mark>';
+          } else if (inLCS) {
+            out += '<mark style="background: #FFA500; color: black; padding: 2px 4px; border-radius: 3px;">' + escapeHtml(token) + '</mark>';
+          } else {
+            out += escapeHtml(token);
+          }
+          wordIdx++;
+        }
+      }
+      return out;
+    }
+
+    // Longest Contiguous Substring
+    function longestContiguous(a, b) {
+      const m = a.length, n = b.length;
+      const dp = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0));
+      let best = 0, endI = 0;
+
+      for (let i = 1; i <= m; i++) {
+        for (let j = 1; j <= n; j++) {
+          if (a[i - 1] === b[j - 1]) {
+            dp[i][j] = dp[i - 1][j - 1] + 1;
+            if (dp[i][j] > best) {
+              best = dp[i][j];
+              endI = i;
+            }
+          } else {
+            dp[i][j] = 0;
+          }
+        }
+      }
+
+      if (best === 0) return [];
+      const result = [];
+      for (let k = endI - best; k < endI; k++) {
+        result.push(a[k]);
+      }
+      return result;
+    }
+
+    // Jaccard Similarity
+    function jaccardSimilarity(a, b) {
+      const setA = new Set(a);
+      const setB = new Set(b);
+      
+      if (setA.size === 0 && setB.size === 0) return 1.0;
+
+      let intersection = 0;
+      for (const word of setA) {
+        if (setB.has(word)) intersection++;
+      }
+
+      const unionSize = setA.size + setB.size - intersection;
+      return unionSize === 0 ? 0.0 : intersection / unionSize;
+    }
+
+    function getRiskLevel(score) {
+      if (score > 50) return '⚠️ HIGH RISK';
+      if (score > 25) return '⚡ MEDIUM RISK';
+      return '✓ LOW RISK';
+    }
+
+    function getRiskColor(score) {
+      if (score > 50) return '#c62828';
+      if (score > 25) return '#e65100';
+      return '#2e7d32';
+    }
+
+    function showToast(message) {
+      toast.textContent = message;
+      toast.classList.remove('hidden');
+      toast.classList.add('fade-in');
+      toast.style.opacity = '1';
+      setTimeout(() => { toast.style.opacity = '0'; }, 2200);
+      setTimeout(() => { 
+        toast.classList.add('hidden'); 
+        toast.classList.remove('fade-in'); 
+        toast.style.opacity = ''; 
+      }, 2600);
+    }
+  </script>
+</body>
+</html>
